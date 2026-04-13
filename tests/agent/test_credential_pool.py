@@ -264,7 +264,7 @@ def test_explicit_reset_timestamp_overrides_default_429_ttl(tmp_path, monkeypatc
                         "auth_type": "oauth",
                         "priority": 0,
                         "source": "manual:device_code",
-                        "access_token": "tok-1",
+                        "access_token": "***",
                         "last_status": "exhausted",
                         "last_status_at": time.time() - 7200,
                         "last_error_code": 429,
@@ -281,6 +281,65 @@ def test_explicit_reset_timestamp_overrides_default_429_ttl(tmp_path, monkeypatc
     pool = load_pool("openai-codex")
     assert pool.has_available() is False
     assert pool.select() is None
+
+
+def test_sync_codex_entry_from_cli_clears_all_error_fields(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    payload = {
+        "id": "cred-1",
+        "label": "primary",
+        "auth_type": "oauth",
+        "priority": 0,
+        "source": "device_code",
+        "access_token": "access-old",
+        "refresh_token": "refresh-old",
+        "base_url": "https://chatgpt.com/backend-api/codex",
+        "last_status": "exhausted",
+        "last_status_at": time.time() - 60,
+        "last_error_code": 429,
+        "last_error_reason": "rate_limit",
+        "last_error_message": "The usage limit has been reached",
+        "last_error_reset_at": time.time() + 3600,
+    }
+    _write_auth_store(
+        tmp_path,
+        {
+            "version": 1,
+            "credential_pool": {"openai-codex": [payload]},
+        },
+    )
+
+    monkeypatch.setattr(
+        "agent.credential_pool._import_codex_cli_tokens",
+        lambda: {
+            "access_token": "access-new",
+            "refresh_token": "refresh-new",
+        },
+    )
+
+    from agent.credential_pool import CredentialPool, PooledCredential
+
+    entry = PooledCredential.from_dict("openai-codex", payload)
+    pool = CredentialPool("openai-codex", [entry])
+    synced = pool._sync_codex_entry_from_cli(entry)
+
+    assert synced.access_token == "access-new"
+    assert synced.refresh_token == "refresh-new"
+    assert synced.last_status is None
+    assert synced.last_status_at is None
+    assert synced.last_error_code is None
+    assert synced.last_error_reason is None
+    assert synced.last_error_message is None
+    assert synced.last_error_reset_at is None
+
+    auth_payload = json.loads((tmp_path / "hermes" / "auth.json").read_text())
+    persisted = auth_payload["credential_pool"]["openai-codex"][0]
+    assert persisted["last_status"] is None
+    assert persisted["last_status_at"] is None
+    assert persisted["last_error_code"] is None
+    assert persisted["last_error_reason"] is None
+    assert persisted["last_error_message"] is None
+    assert persisted["last_error_reset_at"] is None
 
 
 def test_mark_exhausted_and_rotate_persists_status(tmp_path, monkeypatch):
