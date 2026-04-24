@@ -868,6 +868,14 @@ def _read_main_provider() -> str:
     return ""
 
 
+def _safe_fallback_model() -> str:
+    """Return a provider-aware fallback model when _read_main_model() is empty."""
+    provider = _read_main_provider()
+    if provider == "openai-codex":
+        return _CODEX_AUX_MODEL
+    return "gpt-4o-mini"
+
+
 def _resolve_custom_runtime() -> Tuple[Optional[str], Optional[str], Optional[str]]:
     """Resolve the active custom/main endpoint the same way the main CLI does.
 
@@ -934,7 +942,7 @@ def _try_custom_endpoint() -> Tuple[Optional[OpenAI], Optional[str]]:
         return None, None
     if custom_base.lower().startswith(_CODEX_AUX_BASE_URL.lower()):
         return None, None
-    model = _read_main_model() or "gpt-4o-mini"
+    model = _read_main_model() or _safe_fallback_model()
     logger.debug("Auxiliary client: custom endpoint (%s, api_mode=%s)", model, custom_mode or "chat_completions")
     if custom_mode == "codex_responses":
         real_client = OpenAI(api_key=custom_key, base_url=custom_base)
@@ -1433,7 +1441,7 @@ def resolve_provider_client(
                 )
                 return None, None
             final_model = _normalize_resolved_model(
-                model or _read_main_model() or "gpt-4o-mini",
+                model or _read_main_model() or _safe_fallback_model(),
                 provider,
             )
             extra = {}
@@ -1469,7 +1477,7 @@ def resolve_provider_client(
             custom_key = custom_entry.get("api_key", "").strip() or "no-key-required"
             if custom_base:
                 final_model = _normalize_resolved_model(
-                    model or _read_main_model() or "gpt-4o-mini",
+                    model or _read_main_model() or _safe_fallback_model(),
                     provider,
                 )
                 client = OpenAI(api_key=custom_key, base_url=custom_base)
@@ -1997,7 +2005,8 @@ def _get_cached_client(
                 _client_cache[cache_key] = (client, default_model, bound_loop)
             else:
                 client, default_model, _ = _client_cache[cache_key]
-    return client, model or default_model
+    effective = _compat_model(client, model, default_model)
+    return client, effective
 
 
 def _resolve_task_provider_model(
